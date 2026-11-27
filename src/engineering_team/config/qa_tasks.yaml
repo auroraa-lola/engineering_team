@@ -1,0 +1,24 @@
+qa_task:
+  description: >
+    Inspect the system in the sandbox against the requirements and the design.
+    List the files, read each source file, and run the unit tests and _validate.py with your tools.
+    Do not modify any files.
+
+    How to rate severity:
+    - blocker or major: a requirement (including any additional requirement requested by the user,
+      listed with the requirements) is missing or broken, tests or _validate.py fail, or the app crashes.
+      A change the user requested that you cannot find in the code is always major: check for it explicitly.
+    - minor: everything else, including departures from the design that still meet the requirements,
+      extra features, and improvements you would like but that no requirement asks for.
+    Never ask the team to remove something the user requested.
+
+    Requirements: {requirements}
+
+    Design:
+    {design}
+
+    Feedback the team was asked to address in this round (check it was addressed; may be "None"): {feedback}
+  expected_output: >
+    A QA report: passed (true only if there are no blocker or major issues), a one-paragraph summary,
+    and a list of issues, each with severity (blocker, major or minor), the file, what is wrong, and a suggested fix.
+  agent: qa_engineer

@@ -1,0 +1,9 @@
+# Optional: USD per 1 million tokens, used only for the cost estimates in the progress log and UI.
+# Copy the numbers from your providers' pricing pages. Leave a model blank to show tokens only.
+# Keys can be the full model string from agents.yaml or just the model name.
+#
+# Example shape (not real prices):
+# gpt-5.5: {input: 1.00, cached_input: 0.10, output: 8.00}
+
+openai/gpt-5.5: {input: , cached_input: , output: }
+openai/gpt-5.4-mini: {input: 0.75, cached_input: 0.075, output: 4.50}  # developers.openai.com, checked 2026-11-27

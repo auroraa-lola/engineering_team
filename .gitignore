@@ -1,0 +1,14 @@
+.env
+__pycache__/
+.DS_Store
+.venv/
+
+# Backups made while extending the crew
+_backup_*/
+
+# Generated projects: keep only the account_management example app, not the others
+sandbox/*
+!sandbox/account_management/
+sandbox/account_management/.venv/
+sandbox/account_management/.venv-host/
+sandbox/account_management/.history/app_run.log

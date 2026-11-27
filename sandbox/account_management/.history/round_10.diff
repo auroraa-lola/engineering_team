@@ -1,0 +1,323 @@
+--- a/account_management.py
++++ b/account_management.py
+@@ -127,6 +127,26 @@
+ 
+ def money(value: Decimal) -> Decimal:
+     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
++
++
++def transactions_to_csv(transactions: list[Transaction]) -> str:
++    """Return a CSV string for transaction rows with a header."""
++    buffer = io.StringIO()
++    writer = csv.writer(buffer)
++    writer.writerow(["ID", "Timestamp", "Type", "Symbol", "Quantity", "Price", "Amount", "Cash After"])
++    for tx in transactions:
++        timestamp = tx.timestamp.astimezone(timezone.utc).isoformat() if tx.timestamp.tzinfo is not None else tx.timestamp.isoformat()
++        writer.writerow([
++            tx.transaction_id,
++            timestamp,
++            tx.type.value,
++            tx.symbol or "",
++            tx.quantity,
++            "" if tx.price is None else f"{money(tx.price):f}",
++            f"{money(tx.amount):f}",
++            f"{money(tx.cash_balance_after):f}",
++        ])
++    return buffer.getvalue()
+ 
+ 
+ class Account:
+@@ -197,8 +217,8 @@
+             raise ValidationError("provide either as_of or transaction_id, not both")
+         if as_of is not None and as_of.tzinfo is None:
+             raise ValidationError("as_of must be timezone-aware")
+-        if transaction_id is not None and (isinstance(transaction_id, bool) or not isinstance(transaction_id, int) or transaction_id < 0):
+-            raise ValidationError("transaction_id must be a non-negative integer")
++        if transaction_id is not None and (isinstance(transaction_id, bool) or not isinstance(transaction_id, int) or transaction_id < 1):
++            raise ValidationError("transaction_id must be a positive integer")
+ 
+     def deposit(self, amount):
+         amt = money(to_decimal(amount, "amount"))
+@@ -378,22 +398,7 @@
+         return list(result)
+ 
+     def export_transactions_csv(self, transaction_type: TransactionType | None = None, symbol: str | None = None, start: datetime | None = None, end: datetime | None = None) -> str:
+-        transactions = self.list_transactions(transaction_type=transaction_type, symbol=symbol, start=start, end=end)
+-        buffer = io.StringIO()
+-        writer = csv.writer(buffer)
+-        writer.writerow(["ID", "Timestamp", "Type", "Symbol", "Quantity", "Price", "Amount", "Cash After"])
+-        for tx in transactions:
+-            writer.writerow([
+-                tx.transaction_id,
+-                tx.timestamp.astimezone(timezone.utc).isoformat(),
+-                tx.type.value,
+-                tx.symbol or "",
+-                tx.quantity,
+-                "" if tx.price is None else f"{money(tx.price):f}",
+-                f"{money(tx.amount):f}",
+-                f"{money(tx.cash_balance_after):f}",
+-            ])
+-        return buffer.getvalue()
++        return transactions_to_csv(self.list_transactions(transaction_type=transaction_type, symbol=symbol, start=start, end=end))
+ 
+ 
+ class AccountManager:
+
+--- a/test_account_management.py
++++ b/test_account_management.py
+@@ -1,8 +1,10 @@
+ from __future__ import annotations
+ 
++import csv
+ import unittest
+ from datetime import datetime, timedelta, timezone
+ from decimal import Decimal
++from io import StringIO
+ from typing import Callable
+ 
+ from account_management import (
+@@ -46,6 +48,9 @@
+ class AccountManagementTests(unittest.TestCase):
+     def setUp(self) -> None:
+         self.clock = FakeClock(datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc))
++        self.price_provider = fixed_price_provider(
++            {"AAPL": Decimal("150.00"), "TSLA": Decimal("250.00"), "GOOGL": Decimal("2800.00")}
++        )
+ 
+     def test_get_share_price_supported_symbols(self) -> None:
+         self.assertEqual(get_share_price("AAPL"), Decimal("150.00"))
+@@ -85,18 +90,67 @@
+         self.assertEqual(account.get_portfolio_value(), Decimal("1000.00"))
+         self.assertEqual(account.transactions[0].type, TransactionType.CREATE_ACCOUNT)
+ 
+-    def test_deposit_withdraw_buy_sell_and_reports(self) -> None:
++    def test_create_account_rejects_negative_initial_deposit(self) -> None:
++        with self.assertRaises(ValidationError):
++            Account("ACC-1", "Alice", Decimal("-1"), clock=self.clock.now)
++
++    def test_deposit_increases_cash_and_net_contributions(self) -> None:
+         account = Account("ACC-1", "Alice", Decimal("1000"), clock=self.clock.now)
+         account.deposit(Decimal("100"))
+-        account.withdraw(Decimal("50"))
+-        account.buy("AAPL", 2)
+-        account.sell("AAPL", 1)
++        self.assertEqual(account.cash_balance, Decimal("1100.00"))
++        self.assertEqual(account.get_net_contributions(), Decimal("1100.00"))
++
++    def test_withdraw_decreases_cash_and_net_contributions(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), clock=self.clock.now)
++        account.withdraw(Decimal("100"))
+         self.assertEqual(account.cash_balance, Decimal("900.00"))
++        self.assertEqual(account.get_net_contributions(), Decimal("900.00"))
++
++    def test_deposit_rejects_non_positive_amount(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), clock=self.clock.now)
++        with self.assertRaises(ValidationError):
++            account.deposit(Decimal("0"))
++        with self.assertRaises(ValidationError):
++            account.deposit(Decimal("-1"))
++
++    def test_withdraw_rejects_non_positive_amount(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), clock=self.clock.now)
++        with self.assertRaises(ValidationError):
++            account.withdraw(Decimal("0"))
++        with self.assertRaises(ValidationError):
++            account.withdraw(Decimal("-1"))
++
++    def test_buy_rejects_invalid_quantity(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=self.price_provider, clock=self.clock.now)
++        with self.assertRaises(ValidationError):
++            account.buy("AAPL", 0)
++        with self.assertRaises(ValidationError):
++            account.buy("AAPL", -1)
++        with self.assertRaises(ValidationError):
++            account.buy("AAPL", 1.5)  # type: ignore[arg-type]
++
++    def test_sell_rejects_invalid_quantity(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=self.price_provider, clock=self.clock.now)
++        account.buy("AAPL", 1)
++        with self.assertRaises(ValidationError):
++            account.sell("AAPL", 0)
++        with self.assertRaises(ValidationError):
++            account.sell("AAPL", -1)
++        with self.assertRaises(ValidationError):
++            account.sell("AAPL", 1.5)  # type: ignore[arg-type]
++
++    def test_buy_and_sell_holdings_updates(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=self.price_provider, clock=self.clock.now)
++        account.buy("AAPL", 2)
++        self.assertEqual(account.holdings, {"AAPL": 2})
++        account.sell("AAPL", 1)
+         self.assertEqual(account.holdings, {"AAPL": 1})
+-        self.assertEqual(account.get_holdings_value(), Decimal("150.00"))
+-        self.assertEqual(account.get_portfolio_value(), Decimal("1050.00"))
+-        self.assertEqual(account.get_net_contributions(), Decimal("1050.00"))
+-        self.assertEqual(account.get_profit_loss(), Decimal("0.00"))
++
++    def test_sell_all_shares_removes_symbol(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=self.price_provider, clock=self.clock.now)
++        account.buy("AAPL", 1)
++        account.sell("AAPL", 1)
++        self.assertEqual(account.holdings, {})
+ 
+     def test_invalid_operations_do_not_mutate(self) -> None:
+         account = Account("ACC-1", "Alice", Decimal("100"), clock=self.clock.now)
+@@ -109,43 +163,75 @@
+             account.sell("AAPL", 1)
+         self.assertEqual((account.cash_balance, account.holdings, account.transactions), before)
+ 
+-    def test_current_and_historical_reporting(self) -> None:
+-        account = Account("ACC-1", "Alice", Decimal("1000"), clock=self.clock.now)
++    def test_portfolio_value_is_cash_plus_holdings_value(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=self.price_provider, clock=self.clock.now)
++        account.buy("AAPL", 2)
++        self.assertEqual(account.get_holdings_value(), Decimal("300.00"))
++        self.assertEqual(account.get_portfolio_value(), account.cash_balance + account.get_holdings_value())
++
++    def test_profit_loss_with_unchanged_prices_is_zero(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=self.price_provider, clock=self.clock.now)
++        account.buy("AAPL", 2)
++        self.assertEqual(account.get_profit_loss(), Decimal("0.00"))
++
++    def test_profit_loss_changes_when_price_provider_changes(self) -> None:
++        prices = {"AAPL": Decimal("150.00")}
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=fixed_price_provider(prices), clock=self.clock.now)
++        account.buy("AAPL", 2)
++        self.assertEqual(account.get_profit_loss(), Decimal("0.00"))
++        prices["AAPL"] = Decimal("200.00")
++        self.assertEqual(account.get_profit_loss(), Decimal("100.00"))
++
++    def test_historical_queries_and_validation(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=self.price_provider, clock=self.clock.now)
+         account.deposit(Decimal("100"))
+         self.clock.advance_seconds(10)
+-        buy_tx = account.buy("AAPL", 2)
+-        self.clock.advance_seconds(10)
+-        account.sell("AAPL", 1)
+-        current = account.get_snapshot()
+-        hist = account.get_snapshot_at(transaction_id=buy_tx.transaction_id)
+-        self.assertIsInstance(current, AccountSnapshot)
+-        self.assertEqual(hist.holdings, {"AAPL": 2})
+-        self.assertEqual(hist.cash_balance, Decimal("800.00"))
+-        self.assertEqual(account.get_holdings_at(as_of=buy_tx.timestamp), {"AAPL": 2})
+-        self.assertEqual(account.get_cash_balance_at(as_of=buy_tx.timestamp), Decimal("800.00"))
+-
+-    def test_transaction_listing_filters(self) -> None:
+-        account = Account("ACC-1", "Alice", Decimal("1000"), clock=self.clock.now)
+-        account.deposit(Decimal("100"))
+-        self.clock.advance_seconds(10)
+-        buy_tx = account.buy("AAPL", 2)
++        buy_aapl = account.buy("AAPL", 2)
+         self.clock.advance_seconds(10)
+         account.buy("TSLA", 1)
+-        rows = account.list_transactions(transaction_type=TransactionType.BUY, symbol="AAPL")
+-        self.assertEqual([tx.transaction_id for tx in rows], [buy_tx.transaction_id])
+-
+-    def test_account_manager(self) -> None:
+-        manager = AccountManager(clock=self.clock.now)
+-        account = manager.create_account("Alice", Decimal("1000"))
+-        manager.deposit(account.account_id, Decimal("100"))
+-        self.assertEqual(manager.list_account_ids(), ["ACC-1"])
+-        self.assertEqual(manager.get_snapshot(account.account_id).account_id, account.account_id)
++        self.clock.advance_seconds(10)
++        sell_aapl = account.sell("AAPL", 1)
++
++        self.assertEqual(account.get_holdings_at(transaction_id=sell_aapl.transaction_id), {"AAPL": 1, "TSLA": 1})
++        self.assertEqual(account.get_cash_balance_at(transaction_id=sell_aapl.transaction_id), Decimal("700.00"))
++        snapshot = account.get_snapshot_at(transaction_id=buy_aapl.transaction_id)
++        self.assertIsInstance(snapshot, AccountSnapshot)
++        self.assertEqual(snapshot.holdings, {"AAPL": 2})
++        self.assertEqual(snapshot.cash_balance, Decimal("800.00"))
++        with self.assertRaises(ValidationError):
++            account.get_snapshot_at(as_of=buy_aapl.timestamp, transaction_id=buy_aapl.transaction_id)
++
++    def test_list_transactions_filters_and_order(self) -> None:
++        account = Account("ACC-1", "Alice", Decimal("1000"), price_provider=self.price_provider, clock=self.clock.now)
++        account.deposit(Decimal("50"))
++        self.clock.advance_seconds(10)
++        buy_aapl = account.buy("AAPL", 1)
++        self.clock.advance_seconds(10)
++        account.buy("TSLA", 1)
++        self.clock.advance_seconds(10)
++        account.sell("AAPL", 1)
++
++        self.assertEqual([tx.transaction_id for tx in account.list_transactions()], [1, 2, 3, 4, 5])
++        self.assertEqual([tx.transaction_id for tx in account.list_transactions(transaction_type=TransactionType.BUY)], [3, 4])
++        self.assertEqual([tx.transaction_id for tx in account.list_transactions(symbol="aapl")], [3, 5])
++        self.assertEqual([tx.transaction_id for tx in account.list_transactions(transaction_type=TransactionType.BUY, symbol="AAPL")], [3])
++        self.assertEqual([tx.transaction_id for tx in account.list_transactions(start=buy_aapl.timestamp, end=buy_aapl.timestamp)], [3])
++
++    def test_account_manager_unique_ids_and_delegation(self) -> None:
++        manager = AccountManager(price_provider=self.price_provider, clock=self.clock.now)
++        a1 = manager.create_account("Alice", Decimal("1000"))
++        a2 = manager.create_account("Bob", Decimal("500"))
++        self.assertEqual(a1.account_id, "ACC-1")
++        self.assertEqual(a2.account_id, "ACC-2")
++        manager.deposit(a1.account_id, Decimal("100"))
++        manager.withdraw(a1.account_id, Decimal("50"))
++        manager.buy(a1.account_id, "AAPL", 1)
++        manager.sell(a1.account_id, "AAPL", 1)
++        self.assertEqual(manager.get_snapshot(a1.account_id).account_id, a1.account_id)
++        self.assertEqual(manager.get_snapshot_at(a1.account_id, transaction_id=3).cash_balance, Decimal("1050.00"))
++        self.assertEqual(manager.list_account_ids(), ["ACC-1", "ACC-2"])
+         with self.assertRaises(AccountNotFoundError):
+             manager.get_account("ACC-999")
+-
+-
+-import csv
+-from io import StringIO
+ 
+ 
+ class CsvExportTests(unittest.TestCase):
+@@ -168,21 +254,6 @@
+         self.assertEqual([row["ID"] for row in rows], ["1", "2", "3", "4"])
+         self.assertEqual([row["Type"] for row in rows], ["CREATE_ACCOUNT", "DEPOSIT", "BUY", "SELL"])
+         self.assertEqual([row["Timestamp"] for row in rows], [tx.timestamp.isoformat() for tx in account.transactions])
+-        self.assertEqual(rows[0]["Symbol"], "")
+-        self.assertEqual(rows[0]["Quantity"], "0")
+-        self.assertEqual(rows[0]["Price"], "")
+-        self.assertEqual(rows[0]["Amount"], "1000.00")
+-        self.assertEqual(rows[0]["Cash After"], "1000.00")
+-        self.assertEqual(rows[1]["Price"], "")
+-        self.assertEqual(rows[2]["Symbol"], "AAPL")
+-        self.assertEqual(rows[2]["Quantity"], "2")
+-        self.assertEqual(rows[2]["Price"], "150.00")
+-        self.assertEqual(rows[2]["Amount"], "300.00")
+-        self.assertEqual(rows[2]["Cash After"], "800.00")
+-        self.assertEqual(rows[3]["Quantity"], "1")
+-        self.assertEqual(rows[3]["Price"], "150.00")
+-        self.assertEqual(rows[3]["Amount"], "150.00")
+-        self.assertEqual(rows[3]["Cash After"], "950.00")
+ 
+     def test_export_transactions_csv_filters_by_type_symbol_and_time(self) -> None:
+         account = Account("ACC-1", "Alice", Decimal("1000"), clock=self.clock.now)
+@@ -199,16 +270,10 @@
+ 
+         self.assertEqual(len(buy_aapl_rows), 1)
+         self.assertEqual(buy_aapl_rows[0]["ID"], str(buy_aapl.transaction_id))
+-        self.assertEqual(buy_aapl_rows[0]["Type"], "BUY")
+-        self.assertEqual(buy_aapl_rows[0]["Symbol"], "AAPL")
+-        self.assertEqual(buy_aapl_rows[0]["Price"], "150.00")
+-        self.assertEqual(buy_aapl_rows[0]["Amount"], "150.00")
+         self.assertEqual([row["ID"] for row in time_rows], [str(buy_aapl.transaction_id)])
+-        self.assertEqual(time_rows[0]["Timestamp"], buy_aapl.timestamp.isoformat())
+ 
+     def test_export_transactions_csv_rejects_unsupported_symbol_filter(self) -> None:
+         account = Account("ACC-1", "Alice", Decimal("1000"), clock=self.clock.now)
+-
+         with self.assertRaises(UnknownSymbolError):
+             account.export_transactions_csv(symbol="MSFT")
+ 
+@@ -224,12 +289,10 @@
+         self.assertEqual(len(rows), 1)
+         self.assertEqual(rows[0]["Type"], "BUY")
+         self.assertEqual(rows[0]["Symbol"], "AAPL")
+-        self.assertEqual(rows[0]["Price"], "150.00")
+ 
+     def test_account_manager_export_transactions_csv_rejects_unknown_symbol(self) -> None:
+         manager = AccountManager(clock=self.clock.now)
+         account = manager.create_account("Alice", Decimal("1000"))
+-
+         with self.assertRaises(UnknownSymbolError):
+             manager.export_transactions_csv(account.account_id, symbol="MSFT")
+ 

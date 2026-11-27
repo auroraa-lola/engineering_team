@@ -1,0 +1,69 @@
+# Build crew tasks. The process is hierarchical: the engineering manager runs every
+# task and delegates it; the `agent` entries below are the intended assignee.
+
+code_task:
+  description: >
+    Delegate this task to the Backend Engineer.
+    Write python code that implements the design, in order to achieve the requirements.
+    If the sandbox already contains code, the engineer must read it and change it, not start over.
+
+    Requirements: {requirements}
+
+    Design:
+    {design}
+
+    Feedback to address in this round (may be "None"): {feedback}
+  expected_output: >
+    Python files written to the sandbox and checked that implement the design and achieve the requirements,
+    with a short summary of what changed and how each feedback item was addressed.
+    IMPORTANT: Use your sandbox tools to write and check the code.
+  agent: backend_engineer
+
+frontend_task:
+  description: >
+    Delegate this task to the Frontend Engineer.
+    Write a gradio UI in a module app.py that demonstrates the backend code, as described in the design.
+    Assume there is only 1 user, and have the UI be professional, polished, clean.
+    Then write a separate validation script _validate.py that imports app.py and confirms the Blocks object constructs without error, and run it via the sandbox tools.
+    IMPORTANT: the validation script must NOT call `.launch()` — that would block until timeout. Just import and instantiate.
+    If app.py already exists, the engineer must read it and change it, not start over.
+
+    Requirements: {requirements}
+
+    Design:
+    {design}
+
+    Feedback to address in this round (may be "None"): {feedback}
+  expected_output: >
+    A gradio UI in module app.py written to the sandbox that demonstrates the functionality.
+    The file should be ready so that it can be run as-is, in the same sandbox directory as the backend code.
+    IMPORTANT: Use your sandbox tools to write and check the code.
+  agent: frontend_engineer
+  context:
+    - code_task
+
+test_task:
+  description: >
+    Delegate this task to the Test Engineer.
+    Write unit tests for the backend module, in a single test file named test_<module>.py, using the stdlib `unittest` module.
+    Do not write tests for app.py (the gradio frontend).
+    Fix any errors in the backend code so that the unit tests pass.
+    Keep working until all unit tests pass.
+    If you change any backend code, ensure that the unit tests pass and that the gradio app in app.py will still work.
+    Avoid making any changes that might break the gradio app in app.py.
+    If tests already exist, extend them to cover the feedback below rather than replacing them.
+
+    Design:
+    {design}
+
+    Feedback to address in this round (may be "None"): {feedback}
+  expected_output: >
+    A short markdown test summary (at most 40 lines), NOT the test code. Include:
+    the test file name; how many tests ran, passed, failed and errored on the final run;
+    a one-line list of what the tests cover; any backend defects found and how they were fixed;
+    and any known gaps that are not covered.
+    IMPORTANT: Use your sandbox tools to write and run the unit tests. The test code lives in the
+    test file in the sandbox; do not paste it into this summary.
+  agent: test_engineer
+  context:
+    - code_task

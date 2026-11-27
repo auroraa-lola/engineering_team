@@ -1,0 +1,20 @@
+design_task:
+  description: >
+    Take the high level requirements described here and prepare a detailed design for the engineering team;
+    Here are the requirements: {requirements}
+
+    Current design (revise it if one exists, otherwise write a new one): {current_design}
+
+    Human feedback to address in the design (may be "None"): {feedback}
+
+    IMPORTANT: Only output the design in markdown format, laying out the module(s), classes, functions.
+    Do not actually write any code. Function or method signatures only.
+    You should assign work to the following engineers: backend_engineer, frontend_engineer, test_engineer.
+    The backend_engineer should write the backend python code.
+    The frontend_engineer should make a gradio app in app.py, plus a _validate.py script that constructs it.
+    The test_engineer should write unit tests for the backend module in test_<module>.py.
+    All engineers will be working in the same sandbox directory. There is no directory structure, all files are in the same directory.
+    Everything runs in a uv project with gradio installed.
+  expected_output: >
+    A detailed design to achieve the requirements, identifying code structure, and assignments to the engineers.
+  agent: engineering_lead
